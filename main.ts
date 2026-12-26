@@ -51,7 +51,11 @@ const book = new Map<string, Book>();
 const coolUntil = new Map<string, number>();
 let trades = 0;
 
-function features(closes: number[]): Feat {
+function features(rawCloses: number[]): Feat {
+  // Drop non-finite / non-positive closes (a corrupt or empty bar) so a
+  // single bad print cannot poison dip/RSI/vol with Infinity or NaN.
+  const closes = rawCloses.filter(x => Number.isFinite(x) && x > 0);
+  if (!closes.length) return { c: 0, r1: 0, r3: 0, r6: 0, r24: 0, dip: 0, rsi: 50, vol: 0.01 };
   const c = closes[closes.length - 1];
   const ret = (n: number) => closes.length > n ? c / closes[closes.length - 1 - n] - 1
     : closes.length > 1 ? c / closes[0] - 1 : 0;
@@ -126,7 +130,11 @@ await runBars({
     };
     const buy = (s: string, amt: number) => {
       const room = Number(state.weightRoom(s)) / 1e6;
-      amt = Math.min(amt, room * 0.97, cash0 - spent - 30);
+      // A non-finite amount/room/cash must never reach the order: NaN would
+      // slip past the amt < 150 check below and throw inside BigInt().
+      if (!Number.isFinite(amt) || !Number.isFinite(room) || room <= 0
+        || !Number.isFinite(cash0 - spent)) return false;
+      amt = Math.max(0, Math.min(amt, room * 0.97, cash0 - spent - 30));
       if (amt < 150) return false;
       orders.push({ side: 'buy', symbol: s, notional_quote_units: BigInt(Math.floor(amt * 1e6)), max_slippage_bps: 500 });
       spent += amt;
